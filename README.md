@@ -1,4 +1,13 @@
-# Chat-script-Drednot-io
+// ==UserScript==
+// @name         Drednot Chat Helper
+// @namespace    https://drednot.io/
+// @version      1.0.0
+// @description  Visual chat helper with character counter and compact chat toggles.
+// @match        https://drednot.io/*
+// @match        https://test.drednot.io/*
+// @run-at       document-idle
+// @grant        none
+// ==/UserScript==
 
 (() => {
     'use strict';
