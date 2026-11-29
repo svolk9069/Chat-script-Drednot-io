@@ -627,15 +627,6 @@
     if (b.chatOpen !== open) {
       b.chatOpen = open;
       animateChat(chat, open);
-      if (!open) {
-        document.querySelectorAll("#chat .dch-msg").forEach(node => {
-          node.style.animationPlayState = "paused";
-        });
-      } else {
-        document.querySelectorAll("#chat .dch-msg").forEach(node => {
-          node.style.animationPlayState = "";
-        });
-      }
     }
   }
 
@@ -819,6 +810,10 @@
     applyPaletteVars();
 
     try { b.myNick = window.localStorage.getItem(NICK_KEY) || ""; } catch (_) { b.myNick = ""; }
+    if (!b.myNick) {
+      const m = (document.body.textContent || "").match(/You are:\s*([A-Za-z0-9_]{1,32})/i);
+      if (m) { b.myNick = m[1]; try { window.localStorage.setItem(NICK_KEY, b.myNick); } catch (_) {} }
+    }
 
     settingsPanel.querySelector(".dch-settings-close").addEventListener("click", () => openSettings(false));
 
@@ -972,6 +967,7 @@
     }
 
     window[STORAGE_NAME] = b;
+    window.dchTest = function () { console.log("[DCH TEST] OK, nick =", b.myNick, "settings =", b.settings); };
     trackChat();
     positionOverlay();
     function loop() {
