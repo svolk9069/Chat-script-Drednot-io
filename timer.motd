@@ -1,0 +1,400 @@
+// ==UserScript==
+// @name         Drednot MOTD Stopwatch (1ms Test)
+// @namespace    https://github.com/local/drednot-motd-stopwatch
+// @version      1.2.0
+// @description  Секундомер с GUI и настраиваемым интервалом записи (от 1 мс) в MOTD Drednot
+// @match        *://*.drednot.io/*
+// @match        *://drednot.io/*
+// @grant        none
+// ==/UserScript==
+
+(function () {
+    'use strict';
+
+    const POS_KEY = 'tm_drednot_motd_sw_pos_v1';
+    const CFG_KEY = 'tm_drednot_motd_sw_cfg_v1';
+    const ROOT_ID = 'tm-drednot-motd-stopwatch';
+    const MIN_WRITE_INTERVAL_MS = 1;
+    const MAX_WRITE_INTERVAL_MS = 10000;
+    const DEFAULT_INTERVAL_MS = 100;
+
+    if (document.getElementById(ROOT_ID)) return;
+
+    const nativeTextareaSetter = Object.getOwnPropertyDescriptor(
+        window.HTMLTextAreaElement.prototype,
+        'value'
+    )?.set;
+
+    function setTextareaValue(el, val) {
+        if (!el) return;
+        if (nativeTextareaSetter) {
+            nativeTextareaSetter.call(el, val);
+        } else {
+            el.value = val;
+        }
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    function findMotdSaveButton() {
+        const btns = Array.from(document.querySelectorAll('button.btn-green'));
+        return btns.find((b) => (b.textContent || '').trim().toLowerCase() === 'save') || null;
+    }
+
+    function writeMotdText(text) {
+        const editBtn = document.querySelector('#motd-edit-button');
+        const textarea = document.querySelector('#motd-edit-text');
+
+        if (!editBtn || !textarea) return false;
+
+        // Не трогаем MOTD, если пользователь сам печатает или кликнул по редактору/кнопке
+        const active = document.activeElement;
+        if (active === textarea || active === editBtn) return false;
+        if (active && active.closest && active.closest('#motd-edit-text, #motd-edit-button')) {
+            return false;
+        }
+
+        const style = window.getComputedStyle(textarea);
+        const isHidden =
+            style.display === 'none' ||
+            style.visibility === 'hidden' ||
+            textarea.offsetParent === null;
+        if (isHidden) {
+            editBtn.click();
+        }
+
+        const currentTextarea = document.querySelector('#motd-edit-text') || textarea;
+        if (document.activeElement === currentTextarea) return false;
+
+        if (currentTextarea.value !== text) {
+            setTextareaValue(currentTextarea, text);
+        }
+
+        const saveBtn = findMotdSaveButton();
+        if (saveBtn) {
+            saveBtn.click();
+            return true;
+        }
+        return false;
+    }
+
+    const css = document.createElement('style');
+    css.textContent = `
+        #${ROOT_ID} {
+            position: fixed;
+            top: 24px;
+            right: 24px;
+            width: 245px;
+            z-index: 2147483647;
+            background: rgba(18, 20, 28, 0.92);
+            color: #f3f4f6;
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+            backdrop-filter: blur(8px);
+            font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+            user-select: none;
+            overflow: hidden;
+        }
+        #${ROOT_ID} .msw-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 8px 10px;
+            background: rgba(255, 255, 255, 0.05);
+            cursor: grab;
+            font-size: 12px;
+            font-weight: 600;
+            color: #cbd5e1;
+        }
+        #${ROOT_ID} .msw-header:active { cursor: grabbing; }
+        #${ROOT_ID} .msw-min {
+            background: transparent;
+            border: none;
+            color: #94a3b8;
+            font-size: 15px;
+            line-height: 1;
+            cursor: pointer;
+            padding: 0 4px;
+            border-radius: 4px;
+        }
+        #${ROOT_ID} .msw-min:hover {
+            color: #fff;
+            background: rgba(255, 255, 255, 0.1);
+        }
+        #${ROOT_ID} .msw-body { padding: 12px; }
+        #${ROOT_ID}.msw-collapsed .msw-body { display: none; }
+        #${ROOT_ID} .msw-display {
+            font-variant-numeric: tabular-nums;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 22px;
+            font-weight: 700;
+            text-align: center;
+            padding: 8px 6px;
+            margin-bottom: 10px;
+            border-radius: 8px;
+            background: rgba(0, 0, 0, 0.32);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        #${ROOT_ID} .msw-motd-toggle {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 12px;
+            color: #e2e8f0;
+            margin-bottom: 8px;
+            cursor: pointer;
+        }
+        #${ROOT_ID} .msw-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 10px;
+            font-size: 12px;
+            color: #cbd5e1;
+        }
+        #${ROOT_ID} .msw-ms-input {
+            width: 84px;
+            padding: 5px 7px;
+            border-radius: 6px;
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            background: rgba(0, 0, 0, 0.35);
+            color: #f8fafc;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 12px;
+            text-align: right;
+        }
+        #${ROOT_ID} .msw-controls {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+        }
+        #${ROOT_ID} .msw-btn {
+            border: none;
+            border-radius: 8px;
+            padding: 8px 10px;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        #${ROOT_ID} .msw-toggle { background: #22c55e; color: #052e16; }
+        #${ROOT_ID} .msw-toggle.is-running { background: #f59e0b; color: #271502; }
+        #${ROOT_ID} .msw-reset { background: rgba(255, 255, 255, 0.14); color: #f1f5f9; }
+    `;
+    document.head.appendChild(css);
+
+    const box = document.createElement('div');
+    box.id = ROOT_ID;
+    box.innerHTML = `
+        <div class="msw-header">
+            <span>MOTD Секундомер</span>
+            <button type="button" class="msw-min" title="Свернуть/развернуть">–</button>
+        </div>
+        <div class="msw-body">
+            <div class="msw-display">00:00.00</div>
+            <label class="msw-motd-toggle">
+                <input type="checkbox" class="msw-sync-cb" checked />
+                <span>Писать мс в MOTD</span>
+            </label>
+            <div class="msw-row">
+                <span>Интервал (мс):</span>
+                <input type="number" class="msw-ms-input" min="1" max="10000" step="1" value="100" />
+            </div>
+            <div class="msw-controls">
+                <button type="button" class="msw-btn msw-toggle">Старт</button>
+                <button type="button" class="msw-btn msw-reset">Сброс</button>
+            </div>
+        </div>
+    `;
+    document.body.appendChild(box);
+
+    const header = box.querySelector('.msw-header');
+    const minBtn = box.querySelector('.msw-min');
+    const display = box.querySelector('.msw-display');
+    const syncCb = box.querySelector('.msw-sync-cb');
+    const msInput = box.querySelector('.msw-ms-input');
+    const toggleBtn = box.querySelector('.msw-toggle');
+    const resetBtn = box.querySelector('.msw-reset');
+
+    let writeIntervalMs = DEFAULT_INTERVAL_MS;
+
+    function sanitizeInterval(raw) {
+        const parsed = Number(raw);
+        if (!Number.isFinite(parsed)) return DEFAULT_INTERVAL_MS;
+        return Math.max(MIN_WRITE_INTERVAL_MS, Math.min(MAX_WRITE_INTERVAL_MS, Math.round(parsed)));
+    }
+
+    function saveCfg() {
+        try {
+            localStorage.setItem(
+                CFG_KEY,
+                JSON.stringify({
+                    sync: syncCb.checked,
+                    intervalMs: writeIntervalMs,
+                })
+            );
+        } catch (_) {}
+    }
+
+    try {
+        const savedPos = JSON.parse(localStorage.getItem(POS_KEY) || 'null');
+        if (savedPos && typeof savedPos.left === 'number' && typeof savedPos.top === 'number') {
+            box.style.left = `${Math.max(0, Math.min(window.innerWidth - 100, savedPos.left))}px`;
+            box.style.top = `${Math.max(0, Math.min(window.innerHeight - 50, savedPos.top))}px`;
+            box.style.right = 'auto';
+        }
+        const savedCfg = JSON.parse(localStorage.getItem(CFG_KEY) || 'null');
+        if (savedCfg) {
+            if (typeof savedCfg.sync === 'boolean') syncCb.checked = savedCfg.sync;
+            writeIntervalMs = sanitizeInterval(savedCfg.intervalMs ?? DEFAULT_INTERVAL_MS);
+            msInput.value = String(writeIntervalMs);
+        }
+    } catch (_) {}
+
+    let elapsedMs = 0;
+    let startPerf = null;
+    let running = false;
+    let lastMotdWriteAt = 0;
+    let lastMotdValue = '';
+
+    function formatDisplay(ms) {
+        const totalCentis = Math.floor(ms / 10);
+        const centis = totalCentis % 100;
+        const totalSeconds = Math.floor(totalCentis / 100);
+        const seconds = totalSeconds % 60;
+        const minutes = Math.floor(totalSeconds / 60);
+        const pad2 = (n) => String(n).padStart(2, '0');
+        return `${pad2(minutes)}:${pad2(seconds)}.${pad2(centis)}`;
+    }
+
+    function formatMotdMs(ms) {
+        const totalMillis = Math.max(0, Math.floor(ms));
+        const millis = totalMillis % 1000;
+        const totalSeconds = Math.floor(totalMillis / 1000);
+        const seconds = totalSeconds % 60;
+        const minutes = Math.floor(totalSeconds / 60);
+        const pad2 = (n) => String(n).padStart(2, '0');
+        const pad3 = (n) => String(n).padStart(3, '0');
+        return `Timer: ${pad2(minutes)}:${pad2(seconds)}.${pad3(millis)}`;
+    }
+
+    function getCurrentElapsed() {
+        if (!running || startPerf === null) return elapsedMs;
+        return elapsedMs + (performance.now() - startPerf);
+    }
+
+    function syncMotdIfNeeded(force = false) {
+        if (!syncCb.checked) return;
+        const now = performance.now();
+        if (!force && now - lastMotdWriteAt < writeIntervalMs) return;
+
+        const payload = formatMotdMs(getCurrentElapsed());
+        if (!force && payload === lastMotdValue) return;
+
+        if (writeMotdText(payload)) {
+            lastMotdWriteAt = now;
+            lastMotdValue = payload;
+        }
+    }
+
+    setInterval(() => {
+        display.textContent = formatDisplay(getCurrentElapsed());
+        if (running) {
+            syncMotdIfNeeded(false);
+        }
+    }, 10);
+
+    function startTimer() {
+        if (running) return;
+        running = true;
+        startPerf = performance.now();
+        toggleBtn.textContent = 'Пауза';
+        toggleBtn.classList.add('is-running');
+        syncMotdIfNeeded(true);
+    }
+
+    function pauseTimer() {
+        if (!running) return;
+        elapsedMs = getCurrentElapsed();
+        running = false;
+        startPerf = null;
+        toggleBtn.textContent = 'Старт';
+        toggleBtn.classList.remove('is-running');
+        display.textContent = formatDisplay(elapsedMs);
+        syncMotdIfNeeded(true);
+    }
+
+    function resetTimer() {
+        pauseTimer();
+        elapsedMs = 0;
+        display.textContent = '00:00.00';
+        lastMotdValue = '';
+        syncMotdIfNeeded(true);
+    }
+
+    syncCb.addEventListener('change', () => {
+        saveCfg();
+        if (syncCb.checked) {
+            syncMotdIfNeeded(true);
+        }
+    });
+
+    msInput.addEventListener('change', () => {
+        writeIntervalMs = sanitizeInterval(msInput.value);
+        msInput.value = String(writeIntervalMs);
+        saveCfg();
+    });
+
+    toggleBtn.addEventListener('click', () => {
+        if (running) pauseTimer();
+        else startTimer();
+    });
+
+    resetBtn.addEventListener('click', resetTimer);
+
+    minBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const collapsed = box.classList.toggle('msw-collapsed');
+        minBtn.textContent = collapsed ? '+' : '–';
+    });
+
+    let dragging = false;
+    let offsetX = 0;
+    let offsetY = 0;
+
+    header.addEventListener('pointerdown', (e) => {
+        if (e.target === minBtn) return;
+        dragging = true;
+        header.setPointerCapture(e.pointerId);
+        const rect = box.getBoundingClientRect();
+        offsetX = e.clientX - rect.left;
+        offsetY = e.clientY - rect.top;
+        box.style.left = `${rect.left}px`;
+        box.style.top = `${rect.top}px`;
+        box.style.right = 'auto';
+    });
+
+    header.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const maxLeft = Math.max(0, window.innerWidth - box.offsetWidth);
+        const maxTop = Math.max(0, window.innerHeight - box.offsetHeight);
+        box.style.left = `${Math.max(0, Math.min(maxLeft, e.clientX - offsetX))}px`;
+        box.style.top = `${Math.max(0, Math.min(maxTop, e.clientY - offsetY))}px`;
+    });
+
+    function stopDrag(e) {
+        if (!dragging) return;
+        dragging = false;
+        if (e && header.hasPointerCapture && header.hasPointerCapture(e.pointerId)) {
+            header.releasePointerCapture(e.pointerId);
+        }
+        const rect = box.getBoundingClientRect();
+        try {
+            localStorage.setItem(POS_KEY, JSON.stringify({ left: rect.left, top: rect.top }));
+        } catch (_) {}
+    }
+
+    header.addEventListener('pointerup', stopDrag);
+    header.addEventListener('pointercancel', stopDrag);
+})();
