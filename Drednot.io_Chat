@@ -811,8 +811,14 @@
 
     try { b.myNick = window.localStorage.getItem(NICK_KEY) || ""; } catch (_) { b.myNick = ""; }
     if (!b.myNick) {
-      const m = (document.body.textContent || "").match(/You are:\s*([A-Za-z0-9_]{1,32})/i);
-      if (m) { b.myNick = m[1]; try { window.localStorage.setItem(NICK_KEY, b.myNick); } catch (_) {} }
+      let found = "";
+      const code = document.querySelector("code.user");
+      if (code && code.textContent) found = code.textContent.trim();
+      if (!found) {
+        const m = (document.body.textContent || "").match(/You are:\s*([A-Za-z0-9_]{1,32})/i);
+        if (m) found = m[1];
+      }
+      if (found) { b.myNick = found; try { window.localStorage.setItem(NICK_KEY, b.myNick); } catch (_) {} console.log("[DCH] Ник сохранён:", b.myNick); }
     }
 
     settingsPanel.querySelector(".dch-settings-close").addEventListener("click", () => openSettings(false));
