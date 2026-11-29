@@ -1,0 +1,1026 @@
+// ==UserScript==
+// @name         Drednot Chat Helper
+// @namespace    https://drednot.io/
+// @version      1.6.3
+// @description  Visual chat helper with character counter, message highlighting, custom palette, and compact chat toggles.
+// @match        https://drednot.io/*
+// @match        https://test.drednot.io/*
+// @run-at       document-idle
+// @grant        none
+// ==/UserScript==
+(() => {
+  "use strict";
+
+  const STORAGE_NAME = "__drednotChatInputGlow";
+  const GLOW_ID = "drednot-chat-input-glow";
+  const SETTINGS_ID = "drednot-chat-settings";
+  const SETTINGS_KEY = "drednot-chat-helper-settings-v1";
+  const NICK_KEY = "drednot-chat-helper-my-nick-v1";
+  const PALETTE_KEY = "drednot-chat-helper-custom-palette-v1";
+
+  const PALETTES = {
+    "blue-violet": { label: "Синий-фиолетовый", colors: ["#53d8ff","#568bff","#7868ff","#b16cff"], glows: ["rgba(83,216,255,.72)","rgba(86,139,255,.78)","rgba(120,104,255,.78)","rgba(177,108,255,.78)"] },
+    "ice-blue": { label: "Ледовый", colors: ["#a4f5ff","#57d7ff","#4b9dff","#7778ff"], glows: ["rgba(164,245,255,.72)","rgba(87,215,255,.78)","rgba(75,157,255,.78)","rgba(119,120,255,.78)"] },
+    violet: { label: "Фиолетовый", colors: ["#8d8bff","#9c78ff","#bd74ff","#e08bff"], glows: ["rgba(141,139,255,.72)","rgba(156,120,255,.78)","rgba(189,116,255,.78)","rgba(224,139,255,.78)"] },
+    mint: { label: "Мятный", colors: ["#6bffe0","#49d7d0","#54b5ff","#8d8aff"], glows: ["rgba(107,255,224,.72)","rgba(73,215,208,.78)","rgba(84,181,255,.78)","rgba(141,138,255,.78)"] },
+    rose: { label: "Розовый", colors: ["#ff9fcf","#df8cff","#a88bff","#77b9ff"], glows: ["rgba(255,159,207,.72)","rgba(223,140,255,.78)","rgba(168,139,255,.78)","rgba(119,185,255,.78)"] },
+    sunset: { label: "Закат", colors: ["#ffc078","#ff8b9b","#d67cff","#8a8aff"], glows: ["rgba(255,192,120,.72)","rgba(255,139,155,.78)","rgba(214,124,255,.78)","rgba(138,138,255,.78)"] },
+    ocean: { label: "Океан", colors: ["#4dd0ff","#3f8cff","#5f6bff","#8f5bff"], glows: ["rgba(77,208,255,.72)","rgba(63,140,255,.78)","rgba(95,107,255,.78)","rgba(143,91,255,.78)"] },
+    aurora: { label: "Аврора", colors: ["#7dffb0","#4de0c8","#4db8ff","#8a7dff"], glows: ["rgba(125,255,176,.72)","rgba(77,224,200,.78)","rgba(77,184,255,.78)","rgba(138,125,255,.78)"] },
+    fire: { label: "Огонь", colors: ["#ffb347","#ff7a45","#ff4d6d","#d94dff"], glows: ["rgba(255,179,71,.72)","rgba(255,122,69,.78)","rgba(255,77,109,.78)","rgba(217,77,255,.78)"] },
+    candy: { label: "Конфетный", colors: ["#ff8ad8","#c77dff","#8a9bff","#6be0ff"], glows: ["rgba(255,138,216,.72)","rgba(199,125,255,.78)","rgba(138,155,255,.78)","rgba(107,224,255,.78)"] },
+    gold: { label: "Золотой", colors: ["#ffe08a","#ffc857","#ff9f43","#ff7a59"], glows: ["rgba(255,224,138,.72)","rgba(255,200,87,.78)","rgba(255,159,67,.78)","rgba(255,122,89,.78)"] },
+    emerald: { label: "Изумрудный", colors: ["#6bffb8","#3fe08a","#2fbfa0","#2f9fbf"], glows: ["rgba(107,255,184,.72)","rgba(63,224,138,.78)","rgba(47,191,160,.78)","rgba(47,159,191,.78)"] },
+    mono: { label: "Монохром", colors: ["#e8f0ff","#b8c6e0","#8fa3c4","#6b7fa0"], glows: ["rgba(232,240,255,.6)","rgba(184,198,224,.62)","rgba(143,163,196,.62)","rgba(107,127,160,.62)"] },
+    custom: { label: "Свой вариант", colors: ["#53d8ff","#568bff","#7868ff","#b16cff"], glows: ["rgba(83,216,255,.72)","rgba(86,139,255,.78)","rgba(120,104,255,.78)","rgba(177,108,255,.78)"] },
+  };
+
+  const CSS_VARS = [1, 2, 3, 4].flatMap(n => ["--dch-color-" + n, "--dch-glow-" + n]);
+
+  const DEFAULTS = {
+    palette: "blue-violet",
+    animations: true,
+    messageColors: true,
+    onlyMine: false,
+    menuKey: "KeyM",
+    customPalette: ["#53d8ff", "#568bff", "#7868ff", "#b16cff"],
+  };
+
+  function isHex(value) {
+    return /^#[0-9a-fA-F]{6}$/.test(value);
+  }
+
+  function loadCustomPalette() {
+    try {
+      const raw = window.localStorage.getItem(PALETTE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length === 4 && parsed.every(isHex)) {
+          return parsed;
+        }
+      }
+    } catch (_) {}
+    return [...DEFAULTS.customPalette];
+  }
+
+  function hexToRgba(hex, alpha) {
+    const match = /^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/.exec(hex);
+    if (!match) {
+      return "rgba(83, 216, 255, " + alpha + ")";
+    }
+    return "rgba(" + parseInt(match[1], 16) + ", " + parseInt(match[2], 16) + ", " + parseInt(match[3], 16) + ", " + alpha + ")";
+  }
+
+  function paletteFor(settings) {
+    if (settings.palette === "custom") {
+      const colors = [...settings.customPalette];
+      const glows = colors.map((hex, index) => hexToRgba(hex, index === 0 ? 0.72 : 0.78));
+      return { colors, glows };
+    }
+    return PALETTES[settings.palette] || PALETTES[DEFAULTS.palette];
+  }
+
+  function saveSettings(settings) {
+    try {
+      window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    } catch (_) {}
+  }
+
+  const previous = window[STORAGE_NAME];
+  if (previous && typeof previous.stop === "function") previous.stop();
+
+  const style = document.createElement("style");
+  style.id = "drednot-chat-input-glow-style";
+  style.textContent = `
+    @keyframes drednot-chat-glow-rgb{0%,100%{border-color:var(--dch-color-1,#53d8ff);box-shadow:0 0 7px var(--dch-glow-1,rgba(83,216,255,.72)),0 0 20px var(--dch-glow-1,rgba(83,216,255,.3));}25%{border-color:var(--dch-color-2,#568bff);box-shadow:0 0 8px var(--dch-glow-2,rgba(86,139,255,.78)),0 0 22px var(--dch-glow-2,rgba(86,139,255,.34));}50%{border-color:var(--dch-color-3,#7868ff);box-shadow:0 0 8px var(--dch-glow-3,rgba(120,104,255,.78)),0 0 22px var(--dch-glow-3,rgba(120,104,255,.34));}75%{border-color:var(--dch-color-4,#b16cff);box-shadow:0 0 8px var(--dch-glow-4,rgba(177,108,255,.78)),0 0 22px var(--dch-glow-4,rgba(177,108,255,.34));}}
+    @keyframes drednot-chat-typing-flare{0%,100%{box-shadow:0 0 7px var(--dch-glow-1,rgba(83,216,255,.65)),0 0 18px var(--dch-glow-2,rgba(86,139,255,.35));}45%{box-shadow:0 0 12px 2px var(--dch-glow-3,rgba(120,104,255,.82)),0 0 26px var(--dch-glow-4,rgba(177,108,255,.55));}}
+    @keyframes drednot-chat-palette-enter{0%{opacity:0;transform:scale(.94);}70%{opacity:1;transform:scale(1.015);}100%{opacity:1;transform:scale(1);}}
+    @keyframes drednot-chat-input-pulse{0%,100%{text-shadow:0 0 4px var(--dch-glow-1,rgba(83,216,255,.42));}45%{text-shadow:0 0 10px var(--dch-glow-4,rgba(177,108,255,.72));}}
+    @keyframes drednot-chat-text-palette{0%,100%{color:var(--dch-color-1,#8deaff);text-shadow:0 0 2px var(--dch-glow-1,rgba(83,216,255,.42));}25%{color:var(--dch-color-2,#9abaff);text-shadow:0 0 2px var(--dch-glow-2,rgba(86,139,255,.45));}50%{color:var(--dch-color-3,#b2aaff);text-shadow:0 0 2px var(--dch-glow-3,rgba(120,104,255,.45));}75%{color:var(--dch-color-4,#d3a8ff);text-shadow:0 0 2px var(--dch-glow-4,rgba(177,108,255,.45));}}
+    @keyframes drednot-chat-counter-bump{0%{transform:scale(1);}45%{transform:scale(1.12);}100%{transform:scale(1);}}
+    
+    #${GLOW_ID}{position:fixed;box-sizing:border-box;border:2px solid transparent;border-radius:7px;background:transparent!important;background-image:none!important;display:none;pointer-events:none;z-index:2147483647;}
+    #${GLOW_ID}.dch-active{display:block;animation:drednot-chat-glow-rgb 5.2s ease-in-out infinite;}
+    #${GLOW_ID}.dch-typing{animation:drednot-chat-glow-rgb 5.2s ease-in-out infinite,drednot-chat-typing-flare .32s ease-out;}
+    #${GLOW_ID}.dch-opening{animation:drednot-chat-glow-rgb 5.2s ease-in-out infinite,drednot-chat-palette-enter .48s cubic-bezier(.16,1,.3,1);}
+    
+    #chat-input{padding-right:58px!important;}
+    #chat-input.dch-active{animation:drednot-chat-text-palette 5.2s ease-in-out infinite;caret-color:#fff;}
+    #chat-input.dch-active.dch-typing{animation:drednot-chat-text-palette 5.2s ease-in-out infinite,drednot-chat-input-pulse .32s ease-out;}
+    #chat-input::placeholder{animation:none!important;color:rgba(215,232,244,.62);text-shadow:none;}
+    
+    #chat .dch-msg { animation: drednot-chat-text-palette 5.2s ease-in-out infinite !important; }
+    #chat .dch-msg * { color: inherit !important; text-shadow: inherit !important; }
+    
+    .dch-toggle-track{position:relative!important;display:inline-block!important;box-sizing:border-box!important;width:26px!important;height:14px!important;margin:0 5px 0 -31px!important;padding:0!important;vertical-align:middle!important;border:1px solid rgba(133,170,197,.55)!important;border-radius:999px!important;background:linear-gradient(135deg,#1a2639,#27364d)!important;box-shadow:inset 0 1px 3px rgba(0,0,0,.6)!important;pointer-events:none!important;transition:background .18s ease,border-color .18s ease,box-shadow .18s ease!important;}
+    .dch-toggle-track::after{content:"";position:absolute;left:2px;top:2px;width:8px;height:8px;border-radius:50%;background:#d7e8f4;box-shadow:0 1px 3px rgba(0,0,0,.55);transition:transform .18s cubic-bezier(.2,.8,.2,1),background .18s ease,box-shadow .18s ease;}
+    .dch-toggle-track.dch-toggle-on{border-color:var(--dch-color-3,#8475ff)!important;background:linear-gradient(110deg,var(--dch-color-1,#165c92),var(--dch-color-3,#4b55b9),var(--dch-color-4,#7955bd))!important;box-shadow:0 0 7px var(--dch-glow-2,rgba(86,139,255,.36)),inset 0 0 4px rgba(255,255,255,.12)!important;}
+    .dch-toggle-track.dch-toggle-on::after{transform:translateX(12px);background:#fff;box-shadow:0 0 6px var(--dch-glow-3,rgba(143,133,255,.8));}
+    #opt_chat_messages:focus-visible+.dch-toggle-track,#opt_chat_bubbles:focus-visible+.dch-toggle-track{outline:2px solid var(--dch-color-3,rgba(143,133,255,.78));outline-offset:2px;}
+    
+    #${GLOW_ID}-counter{position:fixed;display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:48px;height:18px;border:1px solid var(--dch-color-1,rgba(0,238,255,.58));border-radius:999px;background:rgba(11,16,32,.82);color:var(--dch-color-1,#bafaff);font:600 10px/1 Consolas,monospace;letter-spacing:-.03em;pointer-events:none;z-index:2147483647;transition:color .12s ease,border-color .12s ease,box-shadow .12s ease;}
+    #${GLOW_ID}-counter.dch-active{box-shadow:0 0 7px var(--dch-glow-2,rgba(86,139,255,.45)),0 0 16px var(--dch-glow-3,rgba(120,104,255,.28));animation:drednot-chat-glow-rgb 5.2s ease-in-out infinite;}
+    #${GLOW_ID}-counter.dch-count-bump{animation:drednot-chat-counter-bump .2s ease-out;}
+    #${GLOW_ID}-counter.dch-active.dch-count-bump{animation:drednot-chat-glow-rgb 5.2s ease-in-out infinite,drednot-chat-counter-bump .2s ease-out;}
+    #${GLOW_ID}-counter.dch-active.dch-opening{animation:drednot-chat-glow-rgb 5.2s ease-in-out infinite,drednot-chat-palette-enter .48s cubic-bezier(.16,1,.3,1);}
+    
+    @keyframes drednot-gui-glow{0%,100%{border-color:var(--dch-color-1,#53d8ff);box-shadow:0 18px 60px rgba(0,0,0,.55),0 0 18px var(--dch-glow-1,rgba(83,216,255,.45));}25%{border-color:var(--dch-color-2,#568bff);box-shadow:0 18px 60px rgba(0,0,0,.55),0 0 20px var(--dch-glow-2,rgba(86,139,255,.5));}50%{border-color:var(--dch-color-3,#7868ff);box-shadow:0 18px 60px rgba(0,0,0,.55),0 0 20px var(--dch-glow-3,rgba(120,104,255,.5));}75%{border-color:var(--dch-color-4,#b16cff);box-shadow:0 18px 60px rgba(0,0,0,.55),0 0 20px var(--dch-glow-4,rgba(177,108,255,.5));}}
+    @keyframes drednot-chat-send-burst{0%{box-shadow:0 0 12px 2px var(--dch-glow-2,rgba(86,139,255,.85)),0 0 30px var(--dch-glow-4,rgba(177,108,255,.6));}100%{box-shadow:0 0 7px var(--dch-glow-1,rgba(83,216,255,.72)),0 0 20px var(--dch-glow-1,rgba(83,216,255,.3));}}
+    #${GLOW_ID}.dch-sending{animation:drednot-chat-glow-rgb 5.2s ease-in-out infinite,drednot-chat-send-burst .45s ease-out;}
+    #${GLOW_ID}-counter.dch-sending{animation:drednot-chat-glow-rgb 5.2s ease-in-out infinite,drednot-chat-send-burst .45s ease-out;}
+    #chat-input.dch-active.dch-sending{animation:drednot-chat-text-palette 5.2s ease-in-out infinite,drednot-chat-input-pulse .45s ease-out;}
+    
+    #${SETTINGS_ID}[hidden]{display:none!important;}
+    #${SETTINGS_ID}{position:fixed;left:50%;top:50%;z-index:2147483647;box-sizing:border-box;width:min(440px,calc(100vw-24px));max-height:min(560px,82vh);overflow:hidden;border:1px solid rgba(135,160,220,.45);border-radius:12px;background:linear-gradient(145deg,rgba(20,27,45,.98),rgba(31,35,62,.98));color:#eef2ff;box-shadow:0 18px 60px rgba(0,0,0,.55),0 0 24px rgba(110,110,255,.16);opacity:0;visibility:hidden;pointer-events:none;transform:translate(-50%,-47%)scale(.97);transition:opacity .2s ease,transform .24s cubic-bezier(.2,.8,.2,1),visibility 0s linear .24s;font:14px/1.45 system-ui,sans-serif;}
+    #${SETTINGS_ID}.dch-settings-open{opacity:1;visibility:visible;pointer-events:auto;transform:translate(-50%,-50%)scale(1);transition-delay:0s;animation:drednot-gui-glow 5.2s ease-in-out infinite;}
+    #${SETTINGS_ID}.dch-dragging{transition:none!important;animation:none!important;}
+    #${SETTINGS_ID}*{box-sizing:border-box;}
+    .dch-settings-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-bottom:1px solid rgba(150,165,210,.18);background:rgba(255,255,255,.035);cursor:grab;user-select:none;touch-action:none;}
+    .dch-settings-header:active{cursor:grabbing;}
+    .dch-settings-title{margin:0;font-size:15px;font-weight:700;}
+    .dch-settings-subtitle{display:block;margin-top:2px;color:#aab4d4;font-size:11px;font-weight:400;}
+    .dch-settings-close{flex:0 0 auto;width:30px;height:30px;border:1px solid rgba(180,190,225,.22);border-radius:8px;background:rgba(255,255,255,.06);color:#edf0ff;font-size:18px;cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;}
+    .dch-settings-close:hover{background:rgba(255,80,80,.2);border-color:rgba(255,100,100,.65);color:#ff8080;}
+    .dch-custom-palette-picker input::-webkit-color-swatch-wrapper{padding:0;}
+    .dch-custom-palette-picker input::-webkit-color-swatch{border:none;border-radius:4px;}
+    .dch-custom-palette-picker input::-moz-color-swatch{border:none;border-radius:4px;}
+    .dch-settings-content{max-height:min(440px,calc(82vh-64px));overflow-y:auto;padding:16px;}
+    .dch-settings-page[hidden]{display:none!important;}
+    .dch-settings-field+.dch-settings-field{margin-top:20px;}
+    .dch-settings-section{margin:22px 0 10px;padding-bottom:6px;border-bottom:1px solid rgba(150,160,220,.18);color:#cfd6f5;font-size:12px;font-weight:700;letter-spacing:.02em;text-transform:uppercase;}
+    .dch-settings-section:first-child{margin-top:0;}
+    .dch-settings-section+.dch-settings-field{margin-top:0;}
+    .dch-settings-label{display:block;margin-bottom:7px;color:#f0f2ff;font-weight:600;}
+    .dch-settings-help{margin:5px 0 0;color:#9da8c8;font-size:12px;}
+    .dch-settings-select{width:100%;padding:9px 10px;border:1px solid rgba(160,170,220,.32);border-radius:8px;outline:none;background:#202640;color:#fff;font:inherit;}
+    .dch-palette-preview{display:flex;gap:7px;margin-top:10px;}
+    .dch-palette-preview span{flex:1;height:8px;border-radius:999px;box-shadow:0 0 8px currentColor;}
+    .dch-settings-switch-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px;border:1px solid rgba(150,160,220,.18);border-radius:9px;background:rgba(255,255,255,.035);}
+    .dch-settings-switch-row input{width:18px;height:18px;accent-color:#8d7aff;}
+    .dch-keybind-current{display:inline-block;min-width:42px;padding:4px 8px;border:1px solid rgba(160,170,220,.3);border-radius:6px;background:rgba(10,14,28,.5);color:#d7ceff;text-align:center;cursor:pointer;}
+    .dch-keybind-current:hover{border-color:rgba(170,155,255,.65);background:rgba(145,130,255,.2);}
+    .dch-keybind-current:focus-visible{outline:2px solid var(--dch-color-3,rgba(143,133,255,.78));outline-offset:2px;}
+    .dch-custom-palette-inputs{display:none;gap:6px;margin-top:8px;flex-wrap:wrap;}
+    .dch-custom-palette-inputs input{flex:1 1 calc(50%-3px);min-width:80px;padding:6px 8px;border:1px solid rgba(160,170,220,.32);border-radius:6px;background:#202640;color:#fff;font:inherit;}
+    .dch-custom-palette-inputs input:focus{border-color:var(--dch-color-3,#8475ff);outline:none;}
+    
+    html.dch-no-animations #${GLOW_ID},html.dch-no-animations #${GLOW_ID}-counter,html.dch-no-animations #chat-input,html.dch-no-animations #${SETTINGS_ID},html.dch-no-animations #${SETTINGS_ID}*{animation:none!important;transition:none!important;}
+    html.dch-no-animations #${GLOW_ID}.dch-active{border-color:var(--dch-color-2,#568bff);box-shadow:0 0 8px var(--dch-glow-2,rgba(86,139,255,.45));}
+    html.dch-no-animations #${GLOW_ID}-counter.dch-active{border-color:var(--dch-color-2,#568bff);}
+    html.dch-no-animations #chat-input.dch-active{color:var(--dch-color-3,#7868ff);}
+    html.dch-no-animations #${SETTINGS_ID}.dch-settings-open{border-color:var(--dch-color-2,#568bff);box-shadow:0 18px 60px rgba(0,0,0,.55),0 0 18px var(--dch-glow-2,rgba(86,139,255,.45));}
+  `;
+
+  const glow = document.createElement("div");
+  glow.id = GLOW_ID;
+  glow.setAttribute("aria-hidden", "true");
+
+  const counter = document.createElement("div");
+  counter.id = GLOW_ID + "-counter";
+  counter.setAttribute("aria-hidden", "true");
+  counter.addEventListener("animationend", event => {
+    if (event.animationName === "drednot-chat-counter-bump") {
+      counter.classList.remove("dch-count-bump");
+    }
+  });
+
+  const settingsPanel = document.createElement("section");
+  settingsPanel.id = SETTINGS_ID;
+  settingsPanel.hidden = true;
+  settingsPanel.setAttribute("role", "dialog");
+  settingsPanel.setAttribute("aria-label", "Настройки помощника чата");
+  settingsPanel.innerHTML = '<header class="dch-settings-header"><div><h2 class="dch-settings-title">Настройки помощника чата</h2><span class="dch-settings-subtitle">Настройте внешний вид и поведение:<b class="dch-keybind-current" data-current-key role="button" tabindex="0" title="Нажмите, чтобы переназначить клавишу">Клавиша управления</b></span></div><button type="button" class="dch-settings-close" aria-label="Закрыть настройки">✕</button></header><div class="dch-settings-content"><div class="dch-settings-page" data-page="main"><h3 class="dch-settings-section">Внешний вид и сообщения</h3><div class="dch-settings-field"><label class="dch-settings-label" for="dch-palette-select">Палитра помощника чата</label><select class="dch-settings-select" id="dch-palette-select"></select><div class="dch-palette-preview" aria-hidden="true"></div><div class="dch-custom-palette-picker" id="dch-custom-palette-picker" style="display:none;gap:6px;margin-top:10px;flex-wrap:wrap;"></div><p class="dch-settings-help">Выберите набор цветов для подсветки и свечения. Для палитры «Свой вариант» выберите 4 цвета.</p></div><div class="dch-settings-field dch-settings-switch-row"><div><label class="dch-settings-label" for="dch-animations-enabled">Анимация помощника чата</label><p class="dch-settings-help">Включает анимацию элементов. Отключите, если подтормаживает.</p></div><input type="checkbox" id="dch-animations-enabled"></div><h3 class="dch-settings-section">Цвета сообщений</h3><div class="dch-settings-field dch-settings-switch-row"><div><label class="dch-settings-label" for="dch-message-colors">Цвета сообщений</label><p class="dch-settings-help">Раскрашивает сообщения в чате цветами палитры.</p></div><input type="checkbox" id="dch-message-colors"></div><div class="dch-settings-field dch-settings-switch-row"><div><label class="dch-settings-label" for="dch-only-mine">Только свои сообщения</label><p class="dch-settings-help">Раскрашивает только сообщения от вашего ника.</p></div><input type="checkbox" id="dch-only-mine"></div></div></div>';
+
+  const b = {
+    frameId: 0,
+    stopped: false,
+    typingTimer: 0,
+    sendTimer: 0,
+    lastValue: "",
+    inputVisible: false,
+    input: null,
+    chat: null,
+    chatOpen: null,
+    chatAnimation: null,
+    chatStyleSnapshot: null,
+    chatObserver: null,
+    msgObserver: null,
+    styleObserver: null,
+    msgColorIndex: 0,
+    myNick: "",
+    pendingMine: false,
+    settings: (function () {
+      let raw;
+      try { raw = window.localStorage.getItem(SETTINGS_KEY); } catch (_) { return { ...DEFAULTS, customPalette: loadCustomPalette() }; }
+      if (!raw) return { ...DEFAULTS, customPalette: loadCustomPalette() };
+      let parsed;
+      try { parsed = JSON.parse(raw); } catch (_) { return { ...DEFAULTS, customPalette: loadCustomPalette() }; }
+      if (!parsed || typeof parsed !== "object") return { ...DEFAULTS, customPalette: loadCustomPalette() };
+      const custom = loadCustomPalette();
+      return {
+        palette: PALETTES[parsed.palette] ? parsed.palette : DEFAULTS.palette,
+        animations: typeof parsed.animations === "boolean" ? parsed.animations : DEFAULTS.animations,
+        messageColors: typeof parsed.messageColors === "boolean" ? parsed.messageColors : DEFAULTS.messageColors,
+        onlyMine: typeof parsed.onlyMine === "boolean" ? parsed.onlyMine : DEFAULTS.onlyMine,
+        menuKey: typeof parsed.menuKey === "string" && parsed.menuKey.length > 0 && parsed.menuKey.length <= 32 ? parsed.menuKey : DEFAULTS.menuKey,
+        customPalette: Array.isArray(parsed.customPalette) && parsed.customPalette.length === 4 && parsed.customPalette.every(isHex) ? parsed.customPalette : custom,
+      };
+    })(),
+    settingsOpen: false,
+    capturingKey: false,
+    dragging: null,
+    rootHadNoAnimationsClass: document.documentElement.classList.contains("dch-no-animations"),
+    rootStyleSnapshot: CSS_VARS.map(name => [name, document.documentElement.style.getPropertyValue(name), document.documentElement.style.getPropertyPriority(name)]),
+    toggleStyleSnapshots: new Map(),
+    toggleTracks: new Map(),
+    stop: function () {
+      if (b.stopped) return;
+      b.stopped = true;
+      cancelAnimationFrame(b.frameId);
+      hideOverlay();
+      removeEventListener("keydown", onMenuKeydown, true);
+    if (b.chatObserver) b.chatObserver.disconnect();
+    if (b.msgObserver) b.msgObserver.disconnect();
+    if (b.styleObserver) b.styleObserver.disconnect();
+      clearMessages();
+      if (b.chatAnimation) b.chatAnimation.cancel();
+      restoreSnapshot(b.chat);
+      for (const track of b.toggleTracks.values()) track.remove();
+      b.toggleTracks.clear();
+      for (const [checkbox, snapshots] of b.toggleStyleSnapshots) {
+        for (const [prop, value, priority] of snapshots) {
+          if (priority) checkbox.style.setProperty(prop, value, priority);
+          else checkbox.style.setProperty(prop, value);
+        }
+      }
+      b.toggleStyleSnapshots.clear();
+      removeEventListener("input", onInputChange, true);
+      removeEventListener("change", onInputChange, true);
+      removeEventListener("keydown", onEnterKeydown, true);
+      removeEventListener("click", onSendClick, true);
+      removeEventListener("submit", onSubmit, true);
+      removeEventListener("resize", positionOverlay);
+      removeEventListener("scroll", positionOverlay, true);
+      if (visualViewport) {
+        visualViewport.removeEventListener("resize", positionOverlay);
+        visualViewport.removeEventListener("scroll", positionOverlay);
+      }
+      for (const [prop, value, priority] of b.rootStyleSnapshot) {
+        if (priority) document.documentElement.style.setProperty(prop, value, priority);
+        else document.documentElement.style.setProperty(prop, value);
+      }
+      document.documentElement.classList.toggle("dch-no-animations", b.rootHadNoAnimationsClass);
+      glow.remove();
+      counter.remove();
+      settingsPanel.remove();
+      style.remove();
+      if (window[STORAGE_NAME] === b) delete window[STORAGE_NAME];
+    },
+  };
+
+  function styleToggle(checkbox) {
+    if (!(checkbox instanceof Element) || !checkbox.isConnected) return;
+    const props = ["opacity", "position", "z-index", "box-sizing", "width", "min-width", "height", "margin", "padding", "vertical-align", "cursor"];
+    if (!b.toggleStyleSnapshots.has(checkbox)) {
+      b.toggleStyleSnapshots.set(checkbox, props.map(prop => [prop, checkbox.style.getPropertyValue(prop), checkbox.style.getPropertyPriority(prop)]));
+    }
+    const forced = {
+      opacity: "0", position: "relative", "z-index": "2", boxSizing: "border-box",
+      width: "26px", minWidth: "26px", height: "14px", margin: "0 5px 0 0", padding: "0",
+      verticalAlign: "middle", cursor: "pointer",
+    };
+    for (const prop of props) checkbox.style.setProperty(prop, forced[prop], "important");
+
+    let track = b.toggleTracks.get(checkbox);
+    if (!(track && track.isConnected)) {
+      track = document.createElement("span");
+      track.className = "dch-toggle-track";
+      track.setAttribute("aria-hidden", "true");
+      checkbox.insertAdjacentElement("afterend", track);
+      b.toggleTracks.set(checkbox, track);
+    }
+    track.classList.toggle("dch-toggle-on", checkbox.checked);
+  }
+
+  function styleToggles() {
+    styleToggle(document.getElementById("opt_chat_messages"));
+    styleToggle(document.getElementById("opt_chat_bubbles"));
+  }
+
+  function applyPaletteVars() {
+    const pal = paletteFor(b.settings);
+    const root = document.documentElement;
+    pal.colors.forEach((color, index) => {
+      root.style.setProperty("--dch-color-" + (index + 1), color);
+      root.style.setProperty("--dch-glow-" + (index + 1), pal.glows[index]);
+    });
+    root.classList.toggle("dch-no-animations", !b.settings.animations);
+
+    const customPicker = settingsPanel.querySelector("#dch-custom-palette-picker");
+    if (b.settings.palette === "custom") {
+      customPicker.style.display = "flex";
+      customPicker.innerHTML = "";
+      b.settings.customPalette.forEach((hex, index) => {
+        const input = document.createElement("input");
+        input.type = "color";
+        input.value = hex;
+        input.dataset.idx = index;
+        input.style.width = "36px";
+        input.style.height = "36px";
+        input.style.border = "none";
+        input.style.borderRadius = "6px";
+        input.style.cursor = "pointer";
+        input.style.padding = "2px";
+        input.style.background = "none";
+        customPicker.appendChild(input);
+      });
+    } else {
+      customPicker.style.display = "none";
+    }
+
+    const select = settingsPanel.querySelector("#dch-palette-select");
+    if (select) select.value = b.settings.palette;
+    const animations = settingsPanel.querySelector("#dch-animations-enabled");
+    if (animations) animations.checked = b.settings.animations;
+    const messageColors = settingsPanel.querySelector("#dch-message-colors");
+    if (messageColors) messageColors.checked = b.settings.messageColors;
+    const onlyMine = settingsPanel.querySelector("#dch-only-mine");
+    if (onlyMine) onlyMine.checked = b.settings.onlyMine;
+
+    const preview = settingsPanel.querySelector(".dch-palette-preview");
+    if (preview) {
+      preview.replaceChildren();
+      pal.colors.forEach(color => {
+        const span = document.createElement("span");
+        span.style.background = color;
+        span.style.color = color;
+        preview.appendChild(span);
+      });
+    }
+
+    const keyLabel = formatKey(b.settings.menuKey);
+    settingsPanel.querySelectorAll("[data-current-key]").forEach(el => {
+      el.textContent = keyLabel;
+    });
+  }
+
+  function formatKey(key) {
+    if (/^Key[A-Z]$/.test(key)) return key.slice(3);
+    if (/^Digit[0-9]$/.test(key)) return key.slice(5);
+    if (key === "Space") return "Пробел";
+    return key;
+  }
+
+  function startKeyCapture(label) {
+    b.capturingKey = true;
+    label.textContent = "Нажмите клавишу…";
+    label.focus();
+  }
+
+  function endKeyCapture() {
+    b.capturingKey = false;
+    const label = settingsPanel.querySelector("[data-current-key]");
+    if (label) label.textContent = formatKey(b.settings.menuKey);
+    settingsPanel.querySelectorAll("[data-current-key]").forEach(el => {
+      el.textContent = formatKey(b.settings.menuKey);
+    });
+  }
+
+  function openSettings(open) {
+    if (b.settingsOpen === open) return;
+    b.settingsOpen = open;
+    b.dragging = null;
+    settingsPanel.classList.remove("dch-dragging");
+    if (open) {
+      settingsPanel.hidden = false;
+      requestAnimationFrame(() => {
+        if (b.settingsOpen) settingsPanel.classList.add("dch-settings-open");
+      });
+    } else {
+      endKeyCapture();
+      settingsPanel.classList.remove("dch-settings-open");
+      setTimeout(() => {
+        if (!b.settingsOpen) settingsPanel.hidden = true;
+      }, 240);
+    }
+  }
+
+  function isInputElement(node) {
+    if (!(node instanceof Element)) return false;
+    if (!node.isConnected) return false;
+    const computed = getComputedStyle(node);
+    if (computed.display === "none" || computed.visibility === "hidden" || computed.opacity === "0") return false;
+    return node.matches('input,textarea,select,[role="textbox"],[contenteditable]:not([contenteditable="false"])') || node.isContentEditable;
+  }
+
+  const INPUT_SELECTORS = "#chat-input,#chat-send,#chat-autocomplete,input,textarea,select,button";
+  const NICK_PATTERN = /^(?:\[[^\]]*\]\s*)?[^:\n]{1,32}:\s*\S/;
+  const SYSTEM_PATTERN = /(\[SYSTEM\]|\[DREDER CLIENT\]|\bwarning\b|\byou are a\b|joined(the)?ship|left the ship|was(promoted|demoted|kicked|banned)|there are \d+ players)/i;
+  const NICK_EXTRACT = /^\[[^\]]*\]\s*([^:]+):/;
+
+  function getText(node) {
+    return typeof node.textContent === "string" ? node.textContent.trim() : "";
+  }
+
+  // Исправлено: убрана проверка querySelector, которая пропускала сообщения с кнопками (никнеймами)
+  function isMessage(node) {
+    if (!(node instanceof Element)) return false;
+    if (node.classList.contains("dch-msg")) return false;
+    if (node.matches("#chat-input,#chat-send")) return false; 
+    if (node.parentElement && node.parentElement.closest(".dch-msg")) return false;
+    
+    const text = getText(node);
+    if (!text || text.length > 400) return false;
+    
+    return !SYSTEM_PATTERN.test(text) && NICK_PATTERN.test(text);
+  }
+
+  function getNick(node) {
+    const match = NICK_EXTRACT.exec(getText(node));
+    return match ? match[1].trim() : "";
+  }
+
+  function isMine(node) {
+    if (node.classList.contains("dch-msg-mine")) return true;
+    if (!b.myNick) return false;
+    const nick = getNick(node);
+    return !!nick && nick.toLowerCase() === b.myNick.toLowerCase();
+  }
+
+  function colorMessage(node) {
+    if (!(node instanceof Element) || node.classList.contains("dch-msg")) return;
+    try {
+      const colorIndex = b.msgColorIndex % 4;
+      b.msgColorIndex = (b.msgColorIndex + 1) % 4;
+      
+      node.classList.remove("dch-msg-c0", "dch-msg-c1", "dch-msg-c2", "dch-msg-c3");
+      node.classList.add("dch-msg", "dch-msg-c" + colorIndex);
+
+      // Сбрасываем любые инлайн-стили цвета, которые игра ставит при истечении сообщения
+      node.style.setProperty("color", "", "important");
+      node.style.setProperty("text-shadow", "", "important");
+      node.style.setProperty("animation-play-state", "", "important");
+
+      if (b.settings.animations) {
+        node.style.setProperty("animation", "drednot-chat-text-palette 5.2s ease-in-out infinite", "important");
+      }
+
+      // Подсвечиваем и дочерние элементы (ник и текст)
+      node.querySelectorAll("*").forEach(child => {
+        child.style.setProperty("color", "", "important");
+        child.style.setProperty("text-shadow", "", "important");
+        child.style.setProperty("animation", "drednot-chat-text-palette 5.2s ease-in-out infinite", "important");
+      });
+
+      if (b.pendingMine) {
+        const nick = getNick(node);
+        if (nick) {
+          b.myNick = nick;
+          try { window.localStorage.setItem(NICK_KEY, nick); } catch (_) {}
+          node.classList.add("dch-msg-mine");
+        }
+        b.pendingMine = false;
+      }
+      
+      if (!b.settings.animations) {
+        const pal = paletteFor(b.settings);
+        const color = pal.colors[colorIndex];
+        node.style.color = color;
+        node.style.textShadow = "0 0 2px " + pal.glows[colorIndex];
+        node.querySelectorAll("*").forEach(child => {
+          child.style.color = "inherit";
+          child.style.textShadow = "inherit";
+        });
+      }
+    } catch (err) {
+      console.warn("[Chat Helper] colorMessage error", err);
+    }
+  }
+
+  function colorTree(node) {
+    if (!(node instanceof Element)) return;
+    if (!node.closest("#chat")) return;
+    const stack = [node];
+    while (stack.length) {
+      const current = stack.shift();
+      try {
+        if (!(current instanceof Element)) continue;
+        if (isMessage(current)) {
+          if (!b.settings.onlyMine || isMine(current)) {
+            colorMessage(current);
+          } else if (b.settings.onlyMine && current.classList.contains("dch-msg")) {
+            current.classList.remove("dch-msg", "dch-msg-c0", "dch-msg-c1", "dch-msg-c2", "dch-msg-c3", "dch-msg-mine");
+            current.style.removeProperty("color");
+            current.style.removeProperty("text-shadow");
+            current.style.removeProperty("animation");
+            current.querySelectorAll("*").forEach(child => {
+              child.style.removeProperty("color");
+              child.style.removeProperty("text-shadow");
+            });
+          }
+          continue;
+        }
+        if (current.children.length) stack.push(...current.children);
+      } catch (err) {
+        console.warn("[Chat Helper] color node error", err);
+      }
+    }
+  }
+
+  function colorMessages() {
+    if (!b.settings.messageColors) return;
+    const chat = document.getElementById("chat");
+    if (chat) colorTree(chat);
+  }
+
+  let b_refreshing = false;
+  function refreshMessageStyles() {
+    if (!b.settings.messageColors || !b.settings.animations) return;
+    b_refreshing = true;
+    document.querySelectorAll("#chat .dch-msg").forEach(node => {
+      node.style.setProperty("color", "", "important");
+      node.style.setProperty("text-shadow", "", "important");
+      node.style.setProperty("animation", "drednot-chat-text-palette 5.2s ease-in-out infinite", "important");
+    });
+    b_refreshing = false;
+  }
+
+  function clearMessages() {
+    document.querySelectorAll("#chat .dch-msg").forEach(node => {
+      node.classList.remove("dch-msg", "dch-msg-c0", "dch-msg-c1", "dch-msg-c2", "dch-msg-c3", "dch-msg-mine");
+      node.style.removeProperty("color");
+      node.style.removeProperty("text-shadow");
+      node.style.removeProperty("animation");
+      node.querySelectorAll("*").forEach(child => {
+        child.style.removeProperty("color");
+        child.style.removeProperty("text-shadow");
+      });
+    });
+    b.msgColorIndex = 0;
+  }
+
+  function restoreSnapshot(chat) {
+    const snapshot = b.chatStyleSnapshot;
+    if (snapshot && snapshot.element === chat) {
+      for (const [prop, value, priority] of snapshot.values) {
+        if (value) chat.style.setProperty(prop, value, priority);
+        else chat.style.removeProperty(prop);
+      }
+      b.chatStyleSnapshot = null;
+    }
+  }
+
+  function animateChat(chat, opening) {
+    if (b.chatAnimation) {
+      b.chatAnimation.cancel();
+      b.chatAnimation = null;
+    }
+    restoreSnapshot(chat);
+    if (!b.settings.animations) return;
+
+    if (!opening) {
+      const computed = getComputedStyle(chat);
+      b.chatStyleSnapshot = {
+        element: chat,
+        values: ["display", "visibility", "pointer-events"].map(prop => [
+          prop,
+          chat.style.getPropertyValue(prop),
+          chat.style.getPropertyPriority(prop),
+        ]),
+      };
+      if (computed.display === "none") chat.style.setProperty("display", "block", "important");
+      if (computed.visibility === "hidden") chat.style.setProperty("visibility", "visible", "important");
+      chat.style.setProperty("pointer-events", "none", "important");
+    }
+
+    const keyframes = opening
+      ? [{ opacity: 0, transform: "translateY(12px)scale(.97)", filter: "blur(3px)" }, { opacity: 1, transform: "translateY(0)scale(1)", filter: "blur(0)" }]
+      : [{ opacity: 1, transform: "translateY(0)scale(1)", filter: "blur(0)" }, { opacity: 0, transform: "translateY(10px)scale(.97)", filter: "blur(2px)" }];
+
+    const animation = chat.animate(keyframes, {
+      duration: opening ? 420 : 240,
+      easing: opening ? "cubic-bezier(.16,1,.3,1)" : "cubic-bezier(.4,0,.2,1)",
+      fill: "both",
+    });
+    b.chatAnimation = animation;
+    animation.onfinish = () => {
+      if (b.chatAnimation === animation) {
+        animation.cancel();
+        b.chatAnimation = null;
+        if (!opening) restoreSnapshot(chat);
+      }
+    };
+  }
+
+  function trackChat() {
+    const chat = document.getElementById("chat");
+    if (!chat) return;
+    const open = !chat.classList.contains("closed");
+    if (chat !== b.chat) {
+      if (b.chatAnimation) b.chatAnimation.cancel();
+      restoreSnapshot(b.chat);
+      b.chat = chat;
+      b.chatOpen = open;
+      if (open) animateChat(chat, true);
+      return;
+    }
+    if (b.chatOpen !== open) {
+      b.chatOpen = open;
+      animateChat(chat, open);
+      if (!open) {
+        document.querySelectorAll("#chat .dch-msg").forEach(node => {
+          node.style.animationPlayState = "paused";
+        });
+      } else {
+        document.querySelectorAll("#chat .dch-msg").forEach(node => {
+          node.style.animationPlayState = "";
+        });
+      }
+    }
+  }
+
+  function updateCounter(input) {
+    const value = input && typeof input.value === "string" ? input.value.length : 0;
+    const max = 300;
+    const text = value + "/" + max;
+    if (counter.textContent !== text) {
+      counter.textContent = text;
+      counter.style.color = value >= max ? "#ff8b9b" : value >= 270 ? "#ffd27a" : "";
+      counter.style.borderColor = value >= max ? "rgba(255,90,120,.8)" : value >= 270 ? "rgba(255,190,80,.75)" : "";
+    }
+    const title = "Осталось символов в сообщении";
+    if (counter.title !== title) counter.title = title;
+  }
+
+  function showOverlay(input, typing) {
+    glow.classList.add("dch-active");
+    counter.classList.add("dch-active");
+    input.classList.add("dch-active");
+    glow.classList.remove("dch-typing", "dch-opening");
+    counter.classList.remove("dch-opening");
+    input.classList.remove("dch-typing", "dch-opening");
+    glow.offsetWidth;
+    counter.offsetWidth;
+    input.offsetWidth;
+    glow.classList.add(typing ? "dch-typing" : "dch-opening");
+    counter.classList.toggle("dch-opening", !typing);
+    input.classList.add(typing ? "dch-typing" : "dch-opening");
+    clearTimeout(b.typingTimer);
+    b.typingTimer = 0;
+    if (typing) {
+      b.typingTimer = setTimeout(() => {
+        glow.classList.remove("dch-typing");
+        input.classList.remove("dch-typing");
+        b.typingTimer = 0;
+      }, 320);
+    }
+  }
+
+  function hideOverlay() {
+    clearTimeout(b.typingTimer);
+    b.typingTimer = 0;
+    clearTimeout(b.sendTimer);
+    b.sendTimer = 0;
+    glow.classList.remove("dch-active", "dch-typing", "dch-opening", "dch-sending");
+    counter.classList.remove("dch-active", "dch-opening", "dch-sending");
+    if (b.input) b.input.classList.remove("dch-active", "dch-typing", "dch-opening", "dch-sending");
+    b.inputVisible = false;
+    b.lastValue = "";
+  }
+
+  function sendGlow() {
+    b.pendingMine = true;
+    if (b.inputVisible) {
+      glow.classList.remove("dch-sending");
+      counter.classList.remove("dch-sending");
+      if (b.input) b.input.classList.remove("dch-sending");
+      glow.offsetWidth;
+      counter.offsetWidth;
+      if (b.input) b.input.offsetWidth;
+      glow.classList.add("dch-sending");
+      counter.classList.add("dch-sending");
+      if (b.input) b.input.classList.add("dch-sending");
+      clearTimeout(b.sendTimer);
+      b.sendTimer = setTimeout(() => {
+        glow.classList.remove("dch-sending");
+        counter.classList.remove("dch-sending");
+        if (b.input) b.input.classList.remove("dch-sending");
+        b.sendTimer = 0;
+      }, 480);
+    }
+  }
+
+  function onEnterKeydown(event) {
+    if (event.code !== "Enter" && event.code !== "NumpadEnter") return;
+    if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (!(event.target instanceof Element && event.target.closest("#chat"))) return;
+    const input = document.getElementById("chat-input");
+    if (input && typeof input.value === "string" && input.value.trim() !== "") sendGlow();
+  }
+
+  function onSendClick(event) {
+    if (!(event.target instanceof Element)) return;
+    if (!event.target.closest("#chat-send")) return;
+    const input = document.getElementById("chat-input");
+    if (input && typeof input.value === "string" && input.value.trim() === "") return;
+    sendGlow();
+  }
+
+  function onSubmit(event) {
+    if (!(event.target instanceof Element)) return;
+    if (!event.target.closest("#chat")) return;
+    const input = document.getElementById("chat-input");
+    if (input && typeof input.value === "string" && input.value.trim() === "") return;
+    sendGlow();
+  }
+
+  function onInputChange(event) {
+    const target = event.target;
+    if (target && target.id === "chat-input") {
+      const value = typeof target.value === "string" ? target.value : "";
+      if (value === "" && b.lastValue && b.lastValue.trim() !== "") sendGlow();
+      b.lastValue = value;
+      updateCounter(target);
+      counter.classList.remove("dch-count-bump");
+      counter.offsetWidth;
+      counter.classList.add("dch-count-bump");
+      showOverlay(target, true);
+    } else if (target && (target.id === "opt_chat_messages" || target.id === "opt_chat_bubbles")) {
+      styleToggle(target);
+    }
+  }
+
+  function positionOverlay() {
+    const input = document.getElementById("chat-input");
+    const chat = document.getElementById("chat");
+    
+    // Исправлено: добавлена проверка на существование chat
+    if (!input || !input.isConnected || !document.body || !chat || chat.classList.contains("closed")) {
+      hideOverlay();
+      glow.style.display = "none";
+      counter.style.display = "none";
+      return;
+    }
+    
+    const rect = input.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2 || getComputedStyle(input).visibility === "hidden") {
+      hideOverlay();
+      glow.style.display = "none";
+      counter.style.display = "none";
+      return;
+    }
+
+    // Исправлено: добавление слушателей фокуса/разфокуса
+    if (b.input !== input) {
+      b.input = input;
+      input.addEventListener("focus", () => showOverlay(input, false));
+      input.addEventListener("blur", () => {
+        if (input.value.length === 0) hideOverlay();
+      });
+    }
+
+    // Исправлено: показываем оверлей только если ввод в фокусе или есть текст
+    if (document.activeElement !== input && input.value.length === 0) {
+      hideOverlay();
+      glow.style.display = "none";
+      counter.style.display = "none";
+      return;
+    }
+
+    if (!b.inputVisible) {
+      b.inputVisible = true;
+      showOverlay(input, false);
+    }
+    
+    glow.style.display = glow.classList.contains("dch-active") ? "block" : "none";
+    glow.style.left = rect.left - 2 + "px";
+    glow.style.top = rect.top - 2 + "px";
+    glow.style.width = rect.width + 4 + "px";
+    glow.style.height = rect.height + 4 + "px";
+    counter.style.display = "flex";
+    counter.style.left = rect.right - 55 + "px";
+    counter.style.top = rect.top + (rect.height - 18) / 2 + "px";
+    updateCounter(input);
+  }
+
+  function init() {
+    document.head.appendChild(style);
+    document.body.appendChild(glow);
+    document.body.appendChild(counter);
+    document.body.appendChild(settingsPanel);
+
+    const select = settingsPanel.querySelector("#dch-palette-select");
+    for (const [key, palette] of Object.entries(PALETTES)) {
+      const option = document.createElement("option");
+      option.value = key;
+      option.textContent = palette.label;
+      select.appendChild(option);
+    }
+    applyPaletteVars();
+
+    try { b.myNick = window.localStorage.getItem(NICK_KEY) || ""; } catch (_) { b.myNick = ""; }
+
+    settingsPanel.querySelector(".dch-settings-close").addEventListener("click", () => openSettings(false));
+
+    const keyLabel = settingsPanel.querySelector("[data-current-key]");
+    keyLabel.addEventListener("click", event => {
+      event.preventDefault();
+      event.stopPropagation();
+      startKeyCapture(keyLabel);
+    });
+    keyLabel.addEventListener("keydown", event => {
+      if (event.code !== "Enter" && event.code !== "Space") return;
+      event.preventDefault();
+      event.stopPropagation();
+      startKeyCapture(keyLabel);
+    });
+
+    select.addEventListener("change", event => {
+      b.settings.palette = event.target.value;
+      saveSettings(b.settings);
+      applyPaletteVars();
+      colorMessages();
+    });
+
+    settingsPanel.querySelector("#dch-animations-enabled").addEventListener("change", event => {
+      b.settings.animations = event.currentTarget.checked;
+      saveSettings(b.settings);
+      applyPaletteVars();
+      if (!b.settings.animations && b.chatAnimation) {
+        b.chatAnimation.cancel();
+        b.chatAnimation = null;
+        restoreSnapshot(b.chat);
+      }
+      colorMessages();
+    });
+
+    settingsPanel.querySelector("#dch-message-colors").addEventListener("change", event => {
+      b.settings.messageColors = event.currentTarget.checked;
+      saveSettings(b.settings);
+      applyPaletteVars();
+      if (b.settings.messageColors) colorMessages();
+      else clearMessages();
+    });
+
+    settingsPanel.querySelector("#dch-only-mine").addEventListener("change", event => {
+      b.settings.onlyMine = event.currentTarget.checked;
+      saveSettings(b.settings);
+      applyPaletteVars();
+      colorMessages();
+    });
+
+    settingsPanel.querySelector("#dch-custom-palette-picker").addEventListener("input", event => {
+      if (!event.target.matches("input[type=color][data-idx]")) return;
+      const index = parseInt(event.target.dataset.idx, 10);
+      const value = event.target.value;
+      if (isHex(value)) {
+        b.settings.customPalette[index] = value;
+        try { window.localStorage.setItem(PALETTE_KEY, JSON.stringify(b.settings.customPalette)); } catch (_) {}
+        saveSettings(b.settings);
+        applyPaletteVars();
+        colorMessages();
+      }
+    });
+
+    const header = settingsPanel.querySelector(".dch-settings-header");
+    header.addEventListener("pointerdown", event => {
+      if (event.button !== 0) return;
+      if (event.target instanceof Element && event.target.closest("button")) return;
+      if (event.target instanceof Element && event.target.closest("[data-current-key]")) return;
+      settingsPanel.classList.add("dch-dragging");
+      const rect = settingsPanel.getBoundingClientRect();
+      settingsPanel.style.left = rect.left + "px";
+      settingsPanel.style.top = rect.top + "px";
+      settingsPanel.style.transform = "scale(1)";
+      b.dragging = {
+        pointerId: event.pointerId,
+        offsetX: event.clientX - rect.left,
+        offsetY: event.clientY - rect.top,
+        width: rect.width,
+        height: rect.height,
+      };
+      header.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    });
+
+    header.addEventListener("pointermove", event => {
+      if (!b.dragging || b.dragging.pointerId !== event.pointerId) return;
+      const maxX = Math.max(8, innerWidth - b.dragging.width - 8);
+      const maxY = Math.max(8, innerHeight - b.dragging.height - 8);
+      const x = Math.min(maxX, Math.max(8, event.clientX - b.dragging.offsetX));
+      const y = Math.min(maxY, Math.max(8, event.clientY - b.dragging.offsetY));
+      settingsPanel.style.left = x + "px";
+      settingsPanel.style.top = y + "px";
+    });
+
+    const endDrag = () => {
+      if (b.dragging) b.dragging = null;
+      settingsPanel.classList.remove("dch-dragging");
+    };
+    header.addEventListener("pointerup", endDrag);
+    header.addEventListener("pointercancel", endDrag);
+    header.addEventListener("lostpointercapture", endDrag);
+
+    b.msgObserver = new MutationObserver(mutations => {
+      try {
+        if (!b.settings.messageColors) return;
+        for (const mutation of mutations) {
+          for (const node of mutation.addedNodes) {
+            if (node instanceof Element && node.closest("#" + SETTINGS_ID)) continue;
+            colorTree(node);
+          }
+        }
+      } catch (err) {
+        console.warn("[Chat Helper] highlight observer error", err);
+      }
+    });
+    b.msgObserver.observe(document.body, { childList: true, subtree: true });
+
+    b.chatObserver = new MutationObserver(mutations => {
+      for (const mutation of mutations) {
+        if (mutation.type === "childList") {
+          for (const node of mutation.addedNodes) {
+            if (node instanceof Element && node.closest("#chat")) {
+              if (b.settings.messageColors) colorTree(node);
+              break;
+            }
+          }
+        } else if (mutation.type === "attributes" && mutation.target.id === "chat") {
+          trackChat();
+          break;
+        }
+      }
+      styleToggles();
+    });
+    b.chatObserver.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+
+    colorMessages();
+    // По умолчанию настройки открыты при запуске
+    openSettings(true);
+
+    addEventListener("input", onInputChange, true);
+    addEventListener("change", onInputChange, true);
+    addEventListener("keydown", onMenuKeydown, true);
+    addEventListener("keydown", onEnterKeydown, true);
+    addEventListener("click", onSendClick, true);
+    addEventListener("submit", onSubmit, true);
+    addEventListener("resize", positionOverlay);
+    addEventListener("scroll", positionOverlay, true);
+    if (visualViewport) {
+      visualViewport.addEventListener("resize", positionOverlay);
+      visualViewport.addEventListener("scroll", positionOverlay);
+    }
+
+    window[STORAGE_NAME] = b;
+    trackChat();
+    positionOverlay();
+    function loop() {
+      if (b.stopped) return;
+      const chat = document.getElementById("chat");
+      const input = document.getElementById("chat-input");
+      if (!document.hidden && chat && !chat.classList.contains("closed") && input && input.isConnected) {
+        positionOverlay();
+      }
+      b.frameId = requestAnimationFrame(loop);
+    }
+    b.frameId = requestAnimationFrame(loop);
+
+    console.info("[Chat Helper] Помощник чата загружен. Остановка: window." + STORAGE_NAME + ".stop()");
+  }
+
+  function onMenuKeydown(event) {
+    if (b.capturingKey) {
+      if (event.code === "Escape") {
+        endKeyCapture();
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (event.code.startsWith("Shift") || event.code.startsWith("Control") || event.code.startsWith("Alt") || event.code.startsWith("Meta") || event.code === "Unidentified") return;
+      b.settings.menuKey = event.code;
+      b.capturingKey = false;
+      saveSettings(b.settings);
+      applyPaletteVars();
+      const label = settingsPanel.querySelector("[data-current-key]");
+      if (label) label.textContent = formatKey(b.settings.menuKey);
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (event.defaultPrevented || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (b.settingsOpen && event.code === "Escape") {
+      openSettings(false);
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (isInputElement(event.target) || isInputElement(document.activeElement)) return;
+    if (event.code === b.settings.menuKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      openSettings(!b.settingsOpen);
+    }
+  }
+
+  init();
+})();
